@@ -95,10 +95,10 @@ textarea { min-height: 90px; font-size: 0.8rem; }
 .check { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 0.9rem; }
 .check input { width: 18px; height: 18px; accent-color: var(--accent); }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
-.grid3 { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.grid3 { display: grid; grid-template-columns: repeat(auto-fill, minmax(126px, 1fr)); gap: 8px; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
-.upg { display: grid; grid-template-columns: minmax(0, 1fr) 76px; gap: 8px; align-items: center; padding-block: 4px; border-bottom: 1px dashed var(--line); }
+.upg { display: grid; grid-template-columns: minmax(0, 1fr) 128px; gap: 8px; align-items: center; padding-block: 4px; border-bottom: 1px dashed var(--line); }
 .upg:last-child { border-bottom: none; }
 .upg .name { font-size: 0.88rem; }
 .upg .meta { font-size: 0.75rem; color: var(--muted); }
@@ -153,6 +153,20 @@ svg text { fill: var(--muted); font-family: var(--font-data); font-size: 10px; }
 .guide dd > * + * { margin-top: 6px; }
 .guide a, header.top a { color: var(--accent); text-underline-offset: 2px; }
 .toc { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.9rem; }
+
+/* − / + steppers around number inputs (big enough to tap on a phone). */
+.stepper { display: grid; grid-template-columns: 36px minmax(0, 1fr) 36px; min-width: 0; }
+.stepper input { border-radius: 0; text-align: center; min-height: 36px; -moz-appearance: textfield; appearance: textfield; }
+.stepper input::-webkit-inner-spin-button, .stepper input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.stepper .step {
+  font: inherit; font-size: 1.05rem; line-height: 1; color: var(--ink); background: var(--panel);
+  border: 1px solid var(--line); cursor: pointer; padding: 0; touch-action: manipulation;
+}
+.stepper .step:first-child { border-radius: 4px 0 0 4px; border-right: none; }
+.stepper .step:last-child { border-radius: 0 4px 4px 0; border-left: none; }
+.stepper .step:hover { border-color: var(--accent); color: var(--accent); }
+.stepper .step:active { background: var(--accent-soft); }
+.stepper .step:disabled { opacity: 0.4; cursor: default; }
 </style>
 
 </head>
@@ -1734,11 +1748,27 @@ self.onmessage = (e) => {
     i.addEventListener('input', () => onChange(i.value === '' ? null : Number(i.value)));
     return i;
   };
+  // Wraps a number input in − / + buttons that change it by 1 within its min/max.
+  const addStepper = (input) => {
+    const nudge = (dir) => {
+      const min = input.min === '' ? -Infinity : Number(input.min);
+      const max = input.max === '' ? Infinity : Number(input.max);
+      const cur = input.value === '' ? (Number.isFinite(min) ? min : 0) : Number(input.value);
+      const next = Math.min(max, Math.max(min, Math.round((cur + dir) * 100) / 100));
+      input.value = String(next);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const label = input.getAttribute('aria-label') || (input.closest('label') || {}).firstChild?.textContent || 'value';
+    const btn = (dir, text) => el('button', { type: 'button', class: 'step', 'aria-label': `${dir < 0 ? 'Decrease' : 'Increase'} ${label.trim()}`, text, onclick: () => nudge(dir) });
+    const box = el('div', { class: 'stepper' });
+    input.replaceWith(box);
+    box.append(btn(-1, '−'), input, btn(1, '+'));
+  };
 
   // ---------- setup form ----------
   function buildGoal() {
     $('goal-seg').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { state.goal.type = b.dataset.goal; changed(); }));
-    $('chance').addEventListener('input', () => { state.goal.chance = Number($('chance').value) || 5; changed(); });
+    $('chance').addEventListener('input', () => { if ($('chance').value !== '') { state.goal.chance = Number($('chance').value) || 5; changed(); } });
     $('perhour').addEventListener('change', () => { state.goal.perHour = $('perhour').checked; changed(); });
     const w = $('weights');
     for (let t = 1; t <= 6; t++) {
@@ -1751,7 +1781,8 @@ self.onmessage = (e) => {
   function buildBasics() {
     $('asc').addEventListener('change', () => { state.profile.asc = Number($('asc').value); changed(true); });
     for (const k of ['archLevel', 'highestFloor', 'atkSpeed']) {
-      $(k).addEventListener('input', () => { state.profile[k] = Number($(k).value) || (k === 'atkSpeed' ? 1 : 1); changed(true); });
+      // An empty field keeps the last value until something is typed (restored on leaving the field).
+      $(k).addEventListener('input', () => { if ($(k).value !== '' && Number($(k).value) > 0) { state.profile[k] = Number($(k).value); changed(); } });
     }
     const a = $('alloc');
     for (const s of E.STATS) {
@@ -1899,6 +1930,7 @@ self.onmessage = (e) => {
       const locked = p.asc < u.asc;
       $(`upg-row-${u.id}`).classList.toggle('locked', locked);
       $(`upg-${u.id}`).disabled = locked;
+      $(`upg-row-${u.id}`).querySelectorAll(".step").forEach((b) => { b.disabled = locked; });
       if (!locked && (p.upgrades[u.id] || 0) > 0) owned++;
     }
     $('upg-count').textContent = `${owned} owned`;
@@ -2161,6 +2193,9 @@ self.onmessage = (e) => {
   }
 
   buildGoal(); buildBasics(); buildUpgrades(); buildExternals(); buildCards(); buildLimits(); buildIO();
+  document.querySelectorAll('input[type="number"]').forEach(addStepper);
+  // Leaving a field shows the value actually in use (empty fields get theirs back, limits stay empty).
+  document.addEventListener('focusout', (e) => { if (e.target.matches('input[type="number"]')) syncForm(); });
   syncForm();
   refresh();
   $('run').addEventListener('click', run);

@@ -84,10 +84,10 @@ textarea { min-height: 90px; font-size: 0.8rem; }
 .check { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 0.9rem; }
 .check input { width: 18px; height: 18px; accent-color: var(--accent); }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
-.grid3 { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.grid3 { display: grid; grid-template-columns: repeat(auto-fill, minmax(126px, 1fr)); gap: 8px; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
-.upg { display: grid; grid-template-columns: minmax(0, 1fr) 76px; gap: 8px; align-items: center; padding-block: 4px; border-bottom: 1px dashed var(--line); }
+.upg { display: grid; grid-template-columns: minmax(0, 1fr) 128px; gap: 8px; align-items: center; padding-block: 4px; border-bottom: 1px dashed var(--line); }
 .upg:last-child { border-bottom: none; }
 .upg .name { font-size: 0.88rem; }
 .upg .meta { font-size: 0.75rem; color: var(--muted); }
@@ -142,3 +142,17 @@ svg text { fill: var(--muted); font-family: var(--font-data); font-size: 10px; }
 .guide dd > * + * { margin-top: 6px; }
 .guide a, header.top a { color: var(--accent); text-underline-offset: 2px; }
 .toc { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.9rem; }
+
+/* − / + steppers around number inputs (big enough to tap on a phone). */
+.stepper { display: grid; grid-template-columns: 36px minmax(0, 1fr) 36px; min-width: 0; }
+.stepper input { border-radius: 0; text-align: center; min-height: 36px; -moz-appearance: textfield; appearance: textfield; }
+.stepper input::-webkit-inner-spin-button, .stepper input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.stepper .step {
+  font: inherit; font-size: 1.05rem; line-height: 1; color: var(--ink); background: var(--panel);
+  border: 1px solid var(--line); cursor: pointer; padding: 0; touch-action: manipulation;
+}
+.stepper .step:first-child { border-radius: 4px 0 0 4px; border-right: none; }
+.stepper .step:last-child { border-radius: 0 4px 4px 0; border-left: none; }
+.stepper .step:hover { border-color: var(--accent); color: var(--accent); }
+.stepper .step:active { background: var(--accent-soft); }
+.stepper .step:disabled { opacity: 0.4; cursor: default; }

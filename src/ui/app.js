@@ -54,11 +54,27 @@
     i.addEventListener('input', () => onChange(i.value === '' ? null : Number(i.value)));
     return i;
   };
+  // Wraps a number input in − / + buttons that change it by 1 within its min/max.
+  const addStepper = (input) => {
+    const nudge = (dir) => {
+      const min = input.min === '' ? -Infinity : Number(input.min);
+      const max = input.max === '' ? Infinity : Number(input.max);
+      const cur = input.value === '' ? (Number.isFinite(min) ? min : 0) : Number(input.value);
+      const next = Math.min(max, Math.max(min, Math.round((cur + dir) * 100) / 100));
+      input.value = String(next);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const label = input.getAttribute('aria-label') || (input.closest('label') || {}).firstChild?.textContent || 'value';
+    const btn = (dir, text) => el('button', { type: 'button', class: 'step', 'aria-label': `${dir < 0 ? 'Decrease' : 'Increase'} ${label.trim()}`, text, onclick: () => nudge(dir) });
+    const box = el('div', { class: 'stepper' });
+    input.replaceWith(box);
+    box.append(btn(-1, '−'), input, btn(1, '+'));
+  };
 
   // ---------- setup form ----------
   function buildGoal() {
     $('goal-seg').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { state.goal.type = b.dataset.goal; changed(); }));
-    $('chance').addEventListener('input', () => { state.goal.chance = Number($('chance').value) || 5; changed(); });
+    $('chance').addEventListener('input', () => { if ($('chance').value !== '') { state.goal.chance = Number($('chance').value) || 5; changed(); } });
     $('perhour').addEventListener('change', () => { state.goal.perHour = $('perhour').checked; changed(); });
     const w = $('weights');
     for (let t = 1; t <= 6; t++) {
@@ -71,7 +87,8 @@
   function buildBasics() {
     $('asc').addEventListener('change', () => { state.profile.asc = Number($('asc').value); changed(true); });
     for (const k of ['archLevel', 'highestFloor', 'atkSpeed']) {
-      $(k).addEventListener('input', () => { state.profile[k] = Number($(k).value) || (k === 'atkSpeed' ? 1 : 1); changed(true); });
+      // An empty field keeps the last value until something is typed (restored on leaving the field).
+      $(k).addEventListener('input', () => { if ($(k).value !== '' && Number($(k).value) > 0) { state.profile[k] = Number($(k).value); changed(); } });
     }
     const a = $('alloc');
     for (const s of E.STATS) {
@@ -219,6 +236,7 @@
       const locked = p.asc < u.asc;
       $(`upg-row-${u.id}`).classList.toggle('locked', locked);
       $(`upg-${u.id}`).disabled = locked;
+      $(`upg-row-${u.id}`).querySelectorAll(".step").forEach((b) => { b.disabled = locked; });
       if (!locked && (p.upgrades[u.id] || 0) > 0) owned++;
     }
     $('upg-count').textContent = `${owned} owned`;
@@ -481,6 +499,9 @@
   }
 
   buildGoal(); buildBasics(); buildUpgrades(); buildExternals(); buildCards(); buildLimits(); buildIO();
+  document.querySelectorAll('input[type="number"]').forEach(addStepper);
+  // Leaving a field shows the value actually in use (empty fields get theirs back, limits stay empty).
+  document.addEventListener('focusout', (e) => { if (e.target.matches('input[type="number"]')) syncForm(); });
   syncForm();
   refresh();
   $('run').addEventListener('click', run);
