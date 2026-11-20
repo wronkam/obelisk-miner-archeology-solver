@@ -163,6 +163,7 @@ svg text { fill: var(--muted); font-family: var(--font-data); font-size: 10px; }
 .stepper .step:disabled { opacity: 0.4; cursor: default; }
 
 .sim-row { align-items: end; }
+.sim-row .check { min-height: 38px; }
 .sim-row label { width: 170px; }
 </style>
 
@@ -373,7 +374,7 @@ svg text { fill: var(--muted); font-family: var(--font-data); font-size: 10px; }
         <dt>Close runners-up</dt>
         <dd>Other builds that score almost the same. Differences of a point or two between them are noise; pick whichever you like.</dd>
         <dt>Double-check with simulated runs</dt>
-        <dd>Plays the number of runs you choose (2,000 by default) hit by hit with real random rolls and compares them with the calculation. More runs give a more precise check but take longer: roughly a second per 1,000 runs on a phone. Expect them to agree within about a floor and a few percent; small differences are just luck in the simulation.</dd>
+        <dd>Plays the number of runs you choose (2,000 by default) hit by hit with real random rolls and compares them with the calculation. More runs give a more precise check but take longer: roughly a second per 1,000 runs on a phone. Untick <em>Also simulate my current points</em> to check only the recommended build, in half the time. Expect them to agree within about a floor and a few percent; small differences are just luck in the simulation.</dd>
       </dl>
     </section>
 
@@ -1724,6 +1725,7 @@ self.onmessage = (e) => {
     goal: { ...base.goal, ...s.goal },
     limits: { ...s.limits },
     simRuns: s.simRuns || base.simRuns || 2000,
+    simCurrent: s.simCurrent ?? true,
   });
   let state;
   try {
@@ -2109,10 +2111,11 @@ self.onmessage = (e) => {
     // Simulation check.
     const simBox = el('div', { class: 'stack', id: 'sim-box' });
     out.push(el('div', { class: 'panel' }, el('h3', { text: 'Double-check with simulated runs' }),
-      el('p', { class: 'small muted', text: 'Plays runs hit by hit for both builds, with every random roll, and compares them with the calculation above. More runs are more precise but slower (about a second per 1,000 runs on a phone).' }),
+      el('p', { class: 'small muted', text: 'Plays runs hit by hit for the recommended build (and, if ticked, your current points), with every random roll, and compares them with the calculation above. More runs are more precise but slower (about a second per 1,000 runs on a phone).' }),
       el('div', { class: 'row sim-row' },
         el('label', { for: 'sim-runs' }, 'Runs per build', simRunsInput()),
-        el('button', { type: 'button', class: 'btn', id: 'sim-btn', text: 'Simulate', onclick: runSim })),
+        el('button', { type: 'button', class: 'btn', id: 'sim-btn', text: 'Simulate', onclick: runSim }),
+        simCurrentToggle()),
       el('p', { class: 'small muted', id: 'sim-status' }), simBox));
 
     out.push(el('p', { class: 'note', text: 'Abilities are assumed on auto-cast, crosshairs are auto-taps only (no manual tapping), and fairies are ignored. Rewards are expected values per run.' }));
@@ -2164,6 +2167,13 @@ self.onmessage = (e) => {
     return box;
   }
 
+  function simCurrentToggle() {
+    const i = el('input', { type: 'checkbox', id: 'sim-cur' });
+    i.checked = state.simCurrent !== false;
+    i.addEventListener('change', () => { state.simCurrent = i.checked; save(); });
+    return el('label', { class: 'check', for: 'sim-cur' }, i, 'Also simulate my current points');
+  }
+
   // Combines simulate() results from several chunks (shares weighted by run count).
   function mergeSims(parts) {
     const n = parts.reduce((s, r) => s + r.n, 0);
@@ -2185,11 +2195,13 @@ self.onmessage = (e) => {
     // Split each build's runs into chunks spread over the worker pool, with distinct seeds.
     const chunk = Math.max(100, Math.ceil(runs / Math.max(1, pool.length * 4)));
     const jobs = [];
-    for (const [which, alloc] of [['b', finals[0].alloc], ['c', cur.alloc]]) {
+    const builds = [['b', finals[0].alloc]];
+    if (state.simCurrent !== false) builds.push(['c', cur.alloc]);
+    for (const [which, alloc] of builds) {
       for (let done = 0, k = 0; done < runs; done += chunk, k++) jobs.push({ which, alloc, n: Math.min(chunk, runs - done), seed: (which === 'b' ? 1 : 500001) + k * 7919 });
     }
     let finished = 0;
-    const status = () => { $('sim-status').textContent = `Simulating… ${fmt(Math.round((finished / jobs.length) * runs * 2))} of ${fmt(runs * 2)} runs`; };
+    const status = () => { $('sim-status').textContent = `Simulating… ${fmt(Math.round((finished / jobs.length) * runs * builds.length))} of ${fmt(runs * builds.length)} runs`; };
     status();
     const runJob = async (j, w) => {
       const res = w
@@ -2214,7 +2226,7 @@ self.onmessage = (e) => {
     }
     last.sim = {
       b: mergeSims(results.filter(([w]) => w === 'b').map(([, r]) => r)),
-      c: mergeSims(results.filter(([w]) => w === 'c').map(([, r]) => r)),
+      c: builds.length > 1 ? mergeSims(results.filter(([w]) => w === 'c').map(([, r]) => r)) : null,
     };
     $('sim-status').textContent = `${fmt(runs)} runs per build.`;
     renderSim();
@@ -2225,23 +2237,27 @@ self.onmessage = (e) => {
     const { goal, finals, cur, sim } = last;
     const q = goal.type === 'floorChance' ? goal.chance : 0.05;
     const tot = (fr) => fr.slice(1).reduce((s, v, i) => s + v * (goal.type === 'frags' ? goal.weights[i + 1] : 1), 0);
-    const row = (label, calcB, simB, calcC, simC) => el('tr', {}, el('td', { text: label }), ...[calcB, simB, calcC, simC].map((v) => el('td', { class: 'num', text: v })));
+    // Without a simulated current build, only the recommended build's columns are shown.
+    const withCur = !!sim.c;
+    const row = (label, calcB, simB, calcC, simC) => el('tr', {}, el('td', { text: label }),
+      ...(withCur ? [calcB, simB, calcC, simC] : [calcB, simB]).map((v) => el('td', { class: 'num', text: v })));
+    const sc2 = sim.c || { reach: [1], expFloor: NaN, xp: NaN, frags: [0, 0, 0, 0, 0, 0, 0] };
     const sb = E.summarize(goal, finals[0].res), sc = E.summarize(goal, cur.res);
     const fq = (r) => fmt(E.floorAtChance(r, q).floor);
     $('sim-box').replaceChildren(el('div', { class: 'tablewrap' }, el('table', {},
-      el('thead', {}, el('tr', {}, ['', 'Best calc', 'Best sim', 'Now calc', 'Now sim'].map((h) => el('th', { text: h })))),
+      el('thead', {}, el('tr', {}, (withCur ? ['', 'Best calc', 'Best sim', 'Now calc', 'Now sim'] : ['', 'Best calc', 'Best sim']).map((h) => el('th', { text: h })))),
       el('tbody', {},
-        row(`Floor in ${fmt(q * 100, 1)}% of runs`, fq(sb.reach), fq(sim.b.reach), fq(sc.reach), fq(sim.c.reach)),
-        row('Average floor', fmt(sb.expFloor, 1), fmt(sim.b.expFloor, 1), fmt(sc.expFloor, 1), fmt(sim.c.expFloor, 1)),
-        row('Experience / run', big(sb.xp), big(sim.b.xp), big(sc.xp), big(sim.c.xp)),
-        row(goal.type === 'frags' ? 'Weighted fragments' : 'Fragments / run', fmt(tot(sb.frags), 1), fmt(tot(sim.b.frags), 1), fmt(tot(sc.frags), 1), fmt(tot(sim.c.frags), 1)),
+        row(`Floor in ${fmt(q * 100, 1)}% of runs`, fq(sb.reach), fq(sim.b.reach), fq(sc.reach), fq(sc2.reach)),
+        row('Average floor', fmt(sb.expFloor, 1), fmt(sim.b.expFloor, 1), fmt(sc.expFloor, 1), fmt(sc2.expFloor, 1)),
+        row('Experience / run', big(sb.xp), big(sim.b.xp), big(sc.xp), big(sc2.xp)),
+        row(goal.type === 'frags' ? 'Weighted fragments' : 'Fragments / run', fmt(tot(sb.frags), 1), fmt(tot(sim.b.frags), 1), fmt(tot(sc.frags), 1), fmt(tot(sc2.frags), 1)),
       ))));
   }
 
   // ---------- import / export ----------
   function buildIO() {
     $('copy').addEventListener('click', () => {
-      const text = JSON.stringify({ profile: state.profile, alloc: state.alloc, goal: state.goal, limits: state.limits, simRuns: state.simRuns });
+      const text = JSON.stringify({ profile: state.profile, alloc: state.alloc, goal: state.goal, limits: state.limits, simRuns: state.simRuns, simCurrent: state.simCurrent });
       $('io').value = text;
       const done = () => { $('io-msg').textContent = 'Copied.'; };
       try {
