@@ -24,6 +24,7 @@
     alloc: { ...base.alloc, ...s.alloc },
     goal: { ...base.goal, ...s.goal },
     limits: { ...s.limits },
+    simRuns: s.simRuns || base.simRuns || 2000,
   });
   let state;
   try {
@@ -54,13 +55,14 @@
     i.addEventListener('input', () => onChange(i.value === '' ? null : Number(i.value)));
     return i;
   };
-  // Wraps a number input in − / + buttons that change it by 1 within its min/max.
+  // Wraps a number input in − / + buttons that change it by 1 (or data-step) within its min/max.
   const addStepper = (input) => {
+    const by = Number(input.dataset.step) || 1;
     const nudge = (dir) => {
       const min = input.min === '' ? -Infinity : Number(input.min);
       const max = input.max === '' ? Infinity : Number(input.max);
       const cur = input.value === '' ? (Number.isFinite(min) ? min : 0) : Number(input.value);
-      const next = Math.min(max, Math.max(min, Math.round((cur + dir) * 100) / 100));
+      const next = Math.min(max, Math.max(min, Math.round((cur + dir * by) * 100) / 100));
       input.value = String(next);
       input.dispatchEvent(new Event('input', { bubbles: true }));
     };
@@ -99,14 +101,16 @@
   }
 
   function buildUpgrades() {
-    const box = $('upgrades');
+    // One panel per Ascension; Ascension 0 is split into gem and fragment upgrades.
     const groups = [
-      ['Gem upgrades', (u) => u.gem],
-      ['Fragment upgrades', (u) => !u.gem && u.asc === 0],
-      ['Ascension 1 upgrades', (u) => u.asc === 1],
-      ['Ascension 2 upgrades', (u) => u.asc === 2],
+      [0, 'Gem upgrades', (u) => u.gem],
+      [0, 'Fragment upgrades', (u) => !u.gem && u.asc === 0],
+      [1, 'Fragment upgrades', (u) => u.asc === 1],
+      [2, 'Fragment upgrades', (u) => u.asc === 2],
     ];
-    for (const [title, test] of groups) {
+    for (const asc of [1, 2]) $(`upgrades-${asc}`).append(el('p', { class: 'small muted', id: `upg-lock-${asc}`, text: `Needs Ascension ${asc}. These are ignored until you set Ascension to ${asc} or higher.` }));
+    for (const [asc, title, test] of groups) {
+      const box = $(`upgrades-${asc}`);
       const list = E.UPGRADES.filter(test);
       const head = el('div', { class: 'group-head' }, el('h3', { text: title }),
         el('button', { type: 'button', class: 'btn link', text: 'Max all', onclick: () => { list.forEach((u) => { state.profile.upgrades[u.id] = u.cap; }); changed(true); } }));
@@ -231,15 +235,19 @@
     $('budget-line').textContent = `${budget} skill points to spend (level ${p.archLevel}${p.asc >= 1 ? ` + ${E.upgradeLevel(p, 12)} from upgrades` : ''}). Current points use ${used}.`;
     $('budget-line').style.color = used > budget ? 'var(--bad)' : '';
 
-    let owned = 0;
+    const owned = [0, 0, 0], total = [0, 0, 0];
     for (const u of E.UPGRADES) {
       const locked = p.asc < u.asc;
       $(`upg-row-${u.id}`).classList.toggle('locked', locked);
       $(`upg-${u.id}`).disabled = locked;
-      $(`upg-row-${u.id}`).querySelectorAll(".step").forEach((b) => { b.disabled = locked; });
-      if (!locked && (p.upgrades[u.id] || 0) > 0) owned++;
+      $(`upg-row-${u.id}`).querySelectorAll('.step').forEach((b) => { b.disabled = locked; });
+      total[u.asc]++;
+      if (!locked && (p.upgrades[u.id] || 0) > 0) owned[u.asc]++;
     }
-    $('upg-count').textContent = `${owned} owned`;
+    for (const a of [0, 1, 2]) {
+      $(`upg-count-${a}`).textContent = p.asc < a ? 'locked' : `${owned[a]} of ${total[a]} owned`;
+      if (a > 0) $(`upg-lock-${a}`).hidden = p.asc >= a;
+    }
     $('card-count').textContent = `${Object.values(p.cards).filter((v) => v > 0).length} of 28 owned`;
 
     const st = E.computeStats(p, state.alloc);
@@ -402,8 +410,11 @@
     // Simulation check.
     const simBox = el('div', { class: 'stack', id: 'sim-box' });
     out.push(el('div', { class: 'panel' }, el('h3', { text: 'Double-check with simulated runs' }),
-      el('p', { class: 'small muted', text: 'Plays 2,000 runs hit by hit for both builds, with every random roll, and compares them with the calculation above.' }),
-      el('div', { class: 'row' }, el('button', { type: 'button', class: 'btn', id: 'sim-btn', text: 'Simulate 2,000 runs', onclick: runSim })), simBox));
+      el('p', { class: 'small muted', text: 'Plays runs hit by hit for both builds, with every random roll, and compares them with the calculation above. More runs are more precise but slower (about a second per 1,000 runs on a phone).' }),
+      el('div', { class: 'row sim-row' },
+        el('label', { for: 'sim-runs' }, 'Runs per build', simRunsInput()),
+        el('button', { type: 'button', class: 'btn', id: 'sim-btn', text: 'Simulate', onclick: runSim })),
+      el('p', { class: 'small muted', id: 'sim-status' }), simBox));
 
     out.push(el('p', { class: 'note', text: 'Abilities are assumed on auto-cast, crosshairs are auto-taps only (no manual tapping), and fairies are ignored. Rewards are expected values per run.' }));
     $('results').replaceChildren(...out);
@@ -444,20 +455,71 @@
     return el('div', { class: 'tablewrap' }, svg);
   }
 
+  const SIM_MIN = 100, SIM_MAX = 100000;
+  function simRunsInput() {
+    const i = numInput('sim-runs', state.simRuns || 2000, (v) => { if (v) { state.simRuns = Math.round(Math.min(SIM_MAX, Math.max(SIM_MIN, v))); save(); } },
+      { min: String(SIM_MIN), max: String(SIM_MAX), step: '100', 'data-step': '1000' });
+    i.addEventListener('blur', () => { i.value = state.simRuns || 2000; });
+    const box = el('div', {}, i);
+    addStepper(i);
+    return box;
+  }
+
+  // Combines simulate() results from several chunks (shares weighted by run count).
+  function mergeSims(parts) {
+    const n = parts.reduce((s, r) => s + r.n, 0);
+    const avg = (k) => parts.reduce((s, r) => s + r[k] * r.n, 0) / n;
+    const len = Math.max(...parts.map((r) => r.reach.length));
+    const reach = Array.from({ length: len }, (_, f) => parts.reduce((s, r) => s + (r.reach[f] || 0) * r.n, 0) / n);
+    reach[0] = 1;
+    return {
+      n, reach, expFloor: avg('expFloor'), xp: avg('xp'), time: avg('time'), hits: avg('hits'),
+      frags: [0, 1, 2, 3, 4, 5, 6].map((t) => parts.reduce((s, r) => s + r.frags[t] * r.n, 0) / n),
+    };
+  }
+
   async function runSim() {
     const btn = $('sim-btn');
     btn.disabled = true;
-    btn.textContent = 'Simulating…';
     const { profile, finals, cur } = last;
-    const runs = 2000;
-    const job = (alloc, seed) => (pool.length >= 1
-      ? call(pool[seed % pool.length], { type: 'sim', profile, alloc, runs, seed }).then((r) => r.res)
-      : tick().then(() => E.simulate(E.computeStats(profile, alloc), profile.asc, runs, seed)));
-    const [b, c] = await Promise.all([job(finals[0].alloc, 1), job(cur.alloc, 2)]);
-    last.sim = { b, c };
+    const runs = state.simRuns || 2000;
+    // Split each build's runs into chunks spread over the worker pool, with distinct seeds.
+    const chunk = Math.max(100, Math.ceil(runs / Math.max(1, pool.length * 4)));
+    const jobs = [];
+    for (const [which, alloc] of [['b', finals[0].alloc], ['c', cur.alloc]]) {
+      for (let done = 0, k = 0; done < runs; done += chunk, k++) jobs.push({ which, alloc, n: Math.min(chunk, runs - done), seed: (which === 'b' ? 1 : 500001) + k * 7919 });
+    }
+    let finished = 0;
+    const status = () => { $('sim-status').textContent = `Simulating… ${fmt(Math.round((finished / jobs.length) * runs * 2))} of ${fmt(runs * 2)} runs`; };
+    status();
+    const runJob = async (j, w) => {
+      const res = w
+        ? (await call(w, { type: 'sim', profile, alloc: j.alloc, runs: j.n, seed: j.seed })).res
+        : (await tick(), E.simulate(E.computeStats(profile, j.alloc), profile.asc, j.n, j.seed));
+      finished++;
+      status();
+      return [j.which, res];
+    };
+    let results;
+    if (pool.length) {
+      // Each worker takes the next job when it finishes one.
+      const queue = jobs.slice();
+      results = (await Promise.all(pool.map(async (w) => {
+        const out = [];
+        while (queue.length) out.push(await runJob(queue.shift(), w));
+        return out;
+      }))).flat();
+    } else {
+      results = [];
+      for (const j of jobs) results.push(await runJob(j, null));
+    }
+    last.sim = {
+      b: mergeSims(results.filter(([w]) => w === 'b').map(([, r]) => r)),
+      c: mergeSims(results.filter(([w]) => w === 'c').map(([, r]) => r)),
+    };
+    $('sim-status').textContent = `${fmt(runs)} runs per build.`;
     renderSim();
     btn.disabled = false;
-    btn.textContent = 'Simulate 2,000 runs';
   }
 
   function renderSim() {
@@ -480,7 +542,7 @@
   // ---------- import / export ----------
   function buildIO() {
     $('copy').addEventListener('click', () => {
-      const text = JSON.stringify({ profile: state.profile, alloc: state.alloc, goal: state.goal, limits: state.limits });
+      const text = JSON.stringify({ profile: state.profile, alloc: state.alloc, goal: state.goal, limits: state.limits, simRuns: state.simRuns });
       $('io').value = text;
       const done = () => { $('io-msg').textContent = 'Copied.'; };
       try {

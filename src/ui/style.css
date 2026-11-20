@@ -156,3 +156,6 @@ svg text { fill: var(--muted); font-family: var(--font-data); font-size: 10px; }
 .stepper .step:hover { border-color: var(--accent); color: var(--accent); }
 .stepper .step:active { background: var(--accent-soft); }
 .stepper .step:disabled { opacity: 0.4; cursor: default; }
+
+.sim-row { align-items: end; }
+.sim-row label { width: 170px; }

@@ -63,8 +63,18 @@
       </details>
 
       <details class="panel">
-        <summary><h2>Upgrades</h2><span class="small muted" id="upg-count"></span></summary>
-        <div id="upgrades" class="stack"></div>
+        <summary><h2>Ascension 0 upgrades</h2><span class="small muted" id="upg-count-0"></span></summary>
+        <div id="upgrades-0" class="stack"></div>
+      </details>
+
+      <details class="panel">
+        <summary><h2>Ascension 1 upgrades</h2><span class="small muted" id="upg-count-1"></span></summary>
+        <div id="upgrades-1" class="stack"></div>
+      </details>
+
+      <details class="panel">
+        <summary><h2>Ascension 2 upgrades</h2><span class="small muted" id="upg-count-2"></span></summary>
+        <div id="upgrades-2" class="stack"></div>
       </details>
 
       <details class="panel">
@@ -126,7 +136,7 @@
       <ol>
         <li>Open the Archaeology menu in the game and note your <em>Ascension</em>, <em>Archaeology level</em> and <em>Highest stage</em> (top of the Stats popup).</li>
         <li>Enter them under <strong>Your archaeology</strong>, then type the points you currently have in each skill under <strong>Current points</strong>.</li>
-        <li>Open <strong>Upgrades</strong> and copy the level of every upgrade you own. <em>Max all</em> fills a whole group at once.</li>
+        <li>Open the <strong>upgrade</strong> panels (one per Ascension) and copy the level of every upgrade you own. <em>Max all</em> fills a whole group at once.</li>
         <li>Set <strong>Other bonuses</strong> and <strong>Block cards</strong> if you have any.</li>
         <li>Open <strong>Check against the game</strong>. Every number should match the Stats popup in the game. If one doesn't, a field above is off: fix it before trusting the results.</li>
         <li>Pick a <strong>Goal</strong> and tap <strong>Find best points</strong>. Copy the recommended points into the game.</li>
@@ -149,8 +159,8 @@
         <dd>What you have now. The planner always spends your full budget; current points are only there for comparison (and as a starting guess).</dd>
         <dt>Check against the game</dt>
         <dd>Your derived stats with your current points, laid out like the in-game Stats popup. This is the best way to catch a mistyped upgrade.</dd>
-        <dt>Upgrades</dt>
-        <dd>Every Archaeology upgrade, grouped as in the game. Gem upgrades are capped at your level + 4. Upgrades from a higher Ascension than yours are greyed out and ignored.</dd>
+        <dt>Ascension 0, 1 and 2 upgrades</dt>
+        <dd>Every Archaeology upgrade, in one panel per Ascension as in the game's tabs; Ascension 0 also holds the gem upgrades. Gem upgrades are capped at your level + 4. Panels for a higher Ascension than yours are greyed out and ignored.</dd>
         <dt>Other bonuses</dt>
         <dd>Things outside the Archaeology menu that change it: the <em>Avada Keda-</em> and <em>Block Bonker</em> skills, the Archaeology and Ascension bundles, the Arch Ability card (levels 1–3 cut ability cooldowns by 3%, 6% or 10%; for infernal, enter the % shown on the card), idols, pets, the Geoduck tribute and other infernal card multipliers. Leave anything you don't have at 0 or unticked.</dd>
         <dt>Block cards</dt>
@@ -202,7 +212,7 @@
         <dt>Close runners-up</dt>
         <dd>Other builds that score almost the same. Differences of a point or two between them are noise; pick whichever you like.</dd>
         <dt>Double-check with simulated runs</dt>
-        <dd>Plays 2,000 runs hit by hit with real random rolls and compares them with the calculation. Expect them to agree within about a floor and a few percent; small differences are just luck in the simulation.</dd>
+        <dd>Plays the number of runs you choose (2,000 by default) hit by hit with real random rolls and compares them with the calculation. More runs give a more precise check but take longer: roughly a second per 1,000 runs on a phone. Expect them to agree within about a floor and a few percent; small differences are just luck in the simulation.</dd>
       </dl>
     </section>
 
