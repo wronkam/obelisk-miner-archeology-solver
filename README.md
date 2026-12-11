@@ -8,6 +8,9 @@ for a goal you pick:
 - **Experience** per run or per hour.
 - **Average floor** reached.
 
+After a search, **Find best upgrades** lists, for each fragment type, the upgrade whose next
+level improves the goal most per fragment spent (skill points re-tuned with and without it).
+
 **Use it online: https://wronkam.github.io/obelisk-miner-archeology-solver/**
 
 Or open `dist/index.html` in a browser: it is a single file with no server and no install.

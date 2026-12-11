@@ -165,6 +165,9 @@ svg text { fill: var(--muted); font-family: var(--font-data); font-size: 10px; }
 .sim-row { align-items: end; }
 .sim-row .check { min-height: 38px; }
 .sim-row label { width: 170px; }
+
+td.wrap-cell { white-space: normal; min-width: 160px; text-align: left; }
+th.left { text-align: left; }
 </style>
 
 <div class="wrap">
@@ -371,6 +374,8 @@ svg text { fill: var(--muted); font-family: var(--font-data); font-size: 10px; }
         <dd>The solid line is the recommended build, the dashed line your current one. Read it as "this share of runs gets at least this far". The dotted line marks the share you chose for the Highest floor goal. A steep drop is a wall: a boss floor, a new block tier or a floor where block HP doubles (100, 150, 200, 250, 300).</dd>
         <dt>Fragments per run</dt>
         <dd>Expected fragments of each type from one run for both builds, and per hour for the recommended one.</dd>
+        <dt>Best next upgrade per fragment type</dt>
+        <dd>Tap <em>Find best upgrades</em> to see, for each fragment type, which upgrade to buy next. Every upgrade whose next level is in the shop is tried: the planner adds that level, re-tunes your skill points for it, and compares the goal with your best points without it. The winner per type is the one with the biggest goal gain per fragment. <em>Per 1,000 frags</em> lets you compare upgrades paid with the same fragment type; prices are the game's, and depend on your Ascension.</dd>
         <dt>Close runners-up</dt>
         <dd>Other builds that score almost the same. Differences of a point or two between them are noise; pick whichever you like.</dd>
         <dt>Double-check with simulated runs</dt>
@@ -579,6 +584,28 @@ const UPGRADES = [
   { id: 55, name: 'All Mod Multipliers +2%', cap: 10, f: 0.02, asc: 2, stage: 92 },
 ];
 const UPGRADE_BY_ID = Object.fromEntries(UPGRADES.map((u) => [u.id, u]));
+
+// Fragment cost of upgrade levels: [fragment type (1 Common .. 6 Divine), base cost at
+// Ascension 0/1/2 (null = not in that Ascension), growth per level]. Level L+1 costs
+// base * growth^L, rounded to 2 decimals. Upgrade 8 has a fixed cost per level.
+// Source: IoM-Arch-Optimizer-Web. The game shows prices rounded up (53 at 33/40 in Asc 1:
+// 153,819.85 is shown as 153,820).
+const UPGRADE_COSTS = {
+  8: { levels: [[1, [0.1, 0.5, 1]], [2, [0.75, 3.75, 7.5]], [3, [1.5, 7.5, 15]]] },
+  9: [1, [0.5, 2.5, 5]], 10: [1, [0.75, 3.75, 7.5]], 11: [1, [1, 5, 10]], 12: [1, [null, 7.25, 14.5], 2],
+  13: [1, [2, 10, 20]], 14: [2, [2, 10, 20]], 15: [2, [3, 15, 30]], 16: [2, [4.5, 22.5, 45]],
+  17: [2, [null, 37.5, 75], 1.35], 18: [2, [6, 30, 60]], 19: [1, [null, null, 200]], 20: [3, [3.5, 17.5, 35]],
+  21: [3, [5, 25, 50]], 22: [3, [7.5, 37.5, 75]], 23: [3, [25, 125, 250]], 24: [3, [null, 175, 350]],
+  25: [1, [100, 500, 1000]], 26: [2, [50, 250, 500]], 27: [2, [null, null, 1000], 1.35], 28: [4, [7, 35, 70]],
+  29: [4, [9, 45, 90]], 30: [4, [12, 60, 120]], 31: [4, [15, 75, 150]], 32: [4, [null, 225, 450]],
+  33: [2, [150, 750, 1500]], 34: [3, [null, null, 5000]], 35: [3, [125, 625, 1250]], 36: [5, [6, 30, 60]],
+  37: [5, [10, 50, 100]], 38: [5, [15, 75, 150]], 39: [5, [20, 100, 200]], 40: [5, [null, 175, 350]],
+  41: [1, [10000, 50000, 100000]], 42: [2, [9000, 45000, 90000]], 43: [3, [8000, 40000, 80000]],
+  44: [4, [7000, 35000, 70000]], 45: [5, [5000, 25000, 50000]], 46: [4, [null, null, 2500]],
+  47: [6, [null, 10, 20]], 48: [6, [null, 7.5, 15]], 49: [6, [null, 12.5, 25]], 50: [6, [null, 25, 50]],
+  51: [6, [null, 250, 500], 2], 52: [5, [null, null, 8000]], 53: [4, [null, 375, 750]],
+  54: [5, [null, 475, 950]], 55: [6, [null, null, 7500]],
+};
 
 // Infernal (level 4) card global bonuses: base value per block id.
 // Values marked round are applied as rounded integers.
@@ -1572,7 +1599,7 @@ function grid(dims, B, s, limit) {
  * evalBatch(allocs[]) -> Promise<number[]> scores (allows parallel workers).
  * onProgress({ phase, done, best }) is called as the search advances.
  */
-async function optimize({ profile, limits, start, evalBatch, onProgress = () => {}, topK = 3 }) {
+async function optimize({ profile, limits, start, evalBatch, onProgress = () => {}, topK = 3, climbOnly = false }) {
   const { dims, budget: B } = searchSpace(profile, limits);
   const minSum = dims.reduce((s, d) => s + d.lo, 0);
   if (minSum > B) throw new Error(`Minimum limits need ${minSum} points but only ${B} are available.`);
@@ -1592,8 +1619,9 @@ async function optimize({ profile, limits, start, evalBatch, onProgress = () => 
   const best = () => [...cache.entries()].sort((a, b) => b[1] - a[1])[0];
 
   // Phase 1: coarse grid with a step that keeps it to a few hundred points.
+  // climbOnly skips it and only refines `start` (for small changes to a known optimum).
   let step = 1, pts;
-  while (!(pts = grid(dims, B, step, 400))) step++;
+  if (climbOnly) { step = 4; pts = []; } else while (!(pts = grid(dims, B, step, 400))) step++;
   const seeds = [];
   if (start) {
     const v = dims.map((d) => Math.min(d.hi, Math.max(d.lo, start[d.stat] || 0)));
@@ -1656,6 +1684,83 @@ async function optimize({ profile, limits, start, evalBatch, onProgress = () => 
   return { top, evals, dims: dims.map((d) => d.stat) };
 }
 
+// ---- upgrades.js ----
+// Upgrade advisor: for each fragment type, the next upgrade level that improves the
+// goal the most per fragment spent, with skill points re-tuned for the new setup.
+
+
+// Cost of buying level `level` (1-based) of upgrade `id` at ascension `asc`: { ft, amount } or null.
+function upgradeCost(id, level, asc) {
+  const c = UPGRADE_COSTS[id];
+  if (!c) return null; // gem upgrades
+  if (c.levels) {
+    const step = c.levels[level - 1];
+    return step && step[1][asc] != null ? { ft: step[0], amount: step[1][asc] } : null;
+  }
+  const [ft, base, growth = 1.2] = c;
+  if (base[asc] == null) return null;
+  return { ft, amount: Math.round(base[asc] * growth ** (level - 1) * 100) / 100 };
+}
+
+// Every upgrade whose next level can be bought now with fragments.
+function nextUpgrades(profile) {
+  const out = [];
+  for (const u of UPGRADES) {
+    if (u.gem || profile.asc < u.asc) continue;
+    if ((profile.highestFloor || 0) < u.stage) continue; // not in the shop yet
+    const from = upgradeLevel(profile, u.id);
+    if (from >= u.cap) continue;
+    const cost = upgradeCost(u.id, from + 1, profile.asc);
+    if (cost) out.push({ id: u.id, name: u.name, from, to: from + 1, ...cost });
+  }
+  return out;
+}
+
+const withLevel = (profile, id, lvl) => ({ ...profile, upgrades: { ...profile.upgrades, [id]: lvl } });
+
+/**
+ * evalFor(profile) -> evalBatch(allocs) for that profile (see optimize()).
+ * Returns { base, byType } where byType[ft] lists the finalists for fragment type ft,
+ * best first, each with the goal change (delta), cost and delta per fragment.
+ */
+async function adviseUpgrades({ profile, goal, limits, baseAlloc, evalFor, finalists = 3, onProgress = () => {} }) {
+  // Best points for the current setup, refined from the given allocation.
+  const base = await optimize({ profile, limits, start: baseAlloc, evalBatch: evalFor(profile), climbOnly: true });
+  const baseBest = base.top[0];
+  const baseFull = evaluateAlloc(profile, baseBest.alloc, goal, false).score;
+
+  // Quick screen at the current points; upgrades that add points or raise caps are
+  // undervalued there, so they always go to the final round.
+  const cands = nextUpgrades(profile);
+  onProgress({ phase: 'screen', done: 0, total: cands.length });
+  const quick = await Promise.all(cands.map(async (c) => {
+    const [s] = await evalFor(withLevel(profile, c.id, c.to))([baseBest.alloc]);
+    return { ...c, quick: (s - baseBest.score) / c.amount };
+  }));
+  const groups = {};
+  for (const c of quick) (groups[c.ft] = groups[c.ft] || []).push(c);
+  const picked = [];
+  for (const list of Object.values(groups)) {
+    list.sort((a, b) => b.quick - a.quick);
+    list.forEach((c, i) => { if (i < finalists || c.id === 12 || c.id === 45) picked.push(c); });
+  }
+
+  // Final round: re-tune points with the upgrade, compare precise scores.
+  const byType = {};
+  let done = 0;
+  for (const c of picked) {
+    onProgress({ phase: 'final', done, total: picked.length, name: c.name });
+    const p2 = withLevel(profile, c.id, c.to);
+    const r = await optimize({ profile: p2, limits, start: baseBest.alloc, evalBatch: evalFor(p2), climbOnly: true });
+    const alloc = r.top[0].alloc;
+    const delta = evaluateAlloc(p2, alloc, goal, false).score - baseFull;
+    (byType[c.ft] = byType[c.ft] || []).push({ ...c, alloc, delta, perFrag: delta / c.amount });
+    done++;
+  }
+  for (const list of Object.values(byType)) list.sort((a, b) => b.perFrag - a.perFrag);
+  return { base: { alloc: baseBest.alloc, score: baseFull }, byType, candidates: cands.length };
+}
+
 // ---- presets.js ----
 // Example profiles. "screenshot" was rebuilt from in-game screenshots (Asc 1,
 // Arch level 100) and reproduces every number on that player's stats page.
@@ -1681,7 +1786,7 @@ function screenshotPreset() {
 }
 
 
-return { RARITIES, FRAG_NAMES, BLOCKS, BLOCK_IDS, TIER_UNLOCKS, CHANCE_SETS, BOSS_FLOORS, PATH_ORDER, STATS, STAT_NAMES, BASE_STAT_CAPS, STAT_MIN_ASC, UPGRADES, UPGRADE_BY_ID, INFERNAL_BONUS, CROSSHAIR_INTERVAL, BASE_DAMAGE, expToNext, defaultProfile, roundHalfEven, round2, statCaps, statBudget, upgradeLevel, computeStats, floorScale, blockOnFloor, bossLayout, slotDistribution, floorSlots, rollFloor, isBlock, evaluateRun, expectedFloor, floorAtChance, mulberry32, simulateRun, simulate, GOALS, score, summarize, evaluateAlloc, searchSpace, optimize, screenshotPreset };
+return { RARITIES, FRAG_NAMES, BLOCKS, BLOCK_IDS, TIER_UNLOCKS, CHANCE_SETS, BOSS_FLOORS, PATH_ORDER, STATS, STAT_NAMES, BASE_STAT_CAPS, STAT_MIN_ASC, UPGRADES, UPGRADE_BY_ID, UPGRADE_COSTS, INFERNAL_BONUS, CROSSHAIR_INTERVAL, BASE_DAMAGE, expToNext, defaultProfile, roundHalfEven, round2, statCaps, statBudget, upgradeLevel, computeStats, floorScale, blockOnFloor, bossLayout, slotDistribution, floorSlots, rollFloor, isBlock, evaluateRun, expectedFloor, floorAtChance, mulberry32, simulateRun, simulate, GOALS, score, summarize, evaluateAlloc, searchSpace, optimize, upgradeCost, nextUpgrades, adviseUpgrades, screenshotPreset };
 })();
 </script>
 <script id="worker-src" type="text/plain">// Web worker: evaluates batches of allocations or runs Monte Carlo checks.
@@ -1999,11 +2104,11 @@ self.onmessage = (e) => {
   const call = (w, msg) => new Promise((resolve) => { const id = ++reqId; pending.set(id, resolve); w.postMessage({ ...msg, id }); });
   const tick = () => new Promise((r) => setTimeout(r, 0));
 
-  async function evalBatch(allocs, goal) {
+  async function evalBatch(allocs, goal, profile = state.profile) {
     if (!pool.length) {
       const out = [];
       for (let i = 0; i < allocs.length; i++) {
-        out.push(E.evaluateAlloc(state.profile, allocs[i], goal, true).score);
+        out.push(E.evaluateAlloc(profile, allocs[i], goal, true).score);
         if (i % 4 === 3) await tick();
       }
       return out;
@@ -2011,7 +2116,7 @@ self.onmessage = (e) => {
     const size = Math.ceil(allocs.length / pool.length);
     const parts = await Promise.all(pool.map((w, i) => {
       const chunk = allocs.slice(i * size, (i + 1) * size);
-      return chunk.length ? call(w, { type: 'eval', profile: state.profile, goal, allocs: chunk, fast: true }).then((r) => r.scores) : [];
+      return chunk.length ? call(w, { type: 'eval', profile, goal, allocs: chunk, fast: true }).then((r) => r.scores) : [];
     }));
     return parts.flat();
   }
@@ -2027,7 +2132,7 @@ self.onmessage = (e) => {
     try {
       const r = await E.optimize({
         profile, limits: state.limits, start: state.alloc,
-        evalBatch: (a) => evalBatch(a, goal),
+        evalBatch: (a) => evalBatch(a, goal, profile),
         onProgress: ({ phase, evals }) => {
           $('bar').style.width = `${Math.min(95, phase === 'grid' ? 30 : 30 + evals / 25)}%`;
           $('status').textContent = `${phase === 'grid' ? 'Scanning the range of builds' : 'Fine-tuning'}… ${evals} builds checked`;
@@ -2037,7 +2142,7 @@ self.onmessage = (e) => {
       const finals = r.top.map((t) => ({ alloc: t.alloc, ...E.evaluateAlloc(profile, t.alloc, goal, false) }))
         .sort((a, b) => b.score - a.score);
       const cur = { alloc: state.alloc, ...E.evaluateAlloc(profile, state.alloc, goal, false) };
-      last = { goal, profile, finals, cur, evals: r.evals, secs: (performance.now() - t0) / 1000, sim: null };
+      last = { goal, profile, finals, cur, evals: r.evals, secs: (performance.now() - t0) / 1000, sim: null, advice: null };
       $('bar').style.width = '100%';
       $('status').textContent = `Checked ${r.evals} builds in ${fmt(last.secs, 1)} s.`;
       renderResults();
@@ -2108,6 +2213,12 @@ self.onmessage = (e) => {
       el('p', { class: 'small muted', text: `Points as ${stats.map((s) => E.STAT_NAMES[s]).join(' / ')}. Builds this close are a matter of taste.` }),
       el('div', { class: 'tablewrap' }, el('table', {}, el('thead', {}, el('tr', {}, el('th', { text: 'Points' }), el('th', { text: main.label }))), el('tbody', {}, alt)))));
 
+    // Upgrade advisor.
+    out.push(el('div', { class: 'panel' }, el('h3', { text: 'Best next upgrade per fragment type' }),
+      el('p', { class: 'small muted', text: 'For each fragment type: the upgrade whose next level improves your goal the most per fragment spent. Each candidate gets its own best points, compared with your best points without it.' }),
+      el('div', { class: 'row' }, el('button', { type: 'button', class: 'btn', id: 'adv-btn', text: 'Find best upgrades', onclick: runAdvisor })),
+      el('p', { class: 'small muted', id: 'adv-status' }), el('div', { class: 'stack', id: 'adv-box' })));
+
     // Simulation check.
     const simBox = el('div', { class: 'stack', id: 'sim-box' });
     out.push(el('div', { class: 'panel' }, el('h3', { text: 'Double-check with simulated runs' }),
@@ -2121,6 +2232,63 @@ self.onmessage = (e) => {
     out.push(el('p', { class: 'note', text: 'Abilities are assumed on auto-cast, crosshairs are auto-taps only (no manual tapping), and fairies are ignored. Rewards are expected values per run.' }));
     $('results').replaceChildren(...out);
     if (last.sim) renderSim();
+    if (last.advice) renderAdvice();
+  }
+
+  // Goal change as text: floors for floor goals, amounts otherwise.
+  function deltaText(goal, d) {
+    const sign = d > 0 ? '+' : d < 0 ? '−' : '';
+    const a = Math.abs(d);
+    if (goal.type === 'floorChance' || goal.type === 'expFloor') return `${sign}${fmt(a, a < 0.1 ? 3 : 2)} floors`;
+    return `${sign}${a >= 1e4 ? big(a) : fmt(a, a < 10 ? 2 : 0)}`;
+  }
+  const sig = (v) => (v === 0 ? '0' : Math.abs(v) >= 100 ? fmt(v, 0) : Number(v.toPrecision(3)).toString());
+
+  async function runAdvisor() {
+    const btn = $('adv-btn');
+    btn.disabled = true;
+    const { goal, profile, finals } = last;
+    const t0 = performance.now();
+    try {
+      const r = await E.adviseUpgrades({
+        profile, goal, limits: state.limits, baseAlloc: finals[0].alloc,
+        evalFor: (p) => (allocs) => evalBatch(allocs, goal, p),
+        onProgress: ({ phase, done, total, name }) => {
+          $('adv-status').textContent = phase === 'screen' ? `Checking ${total} upgrades…` : `Re-tuning points with ${name} (${done + 1} of ${total})…`;
+        },
+      });
+      last.advice = r;
+      $('adv-status').textContent = `Checked ${r.candidates} upgrades in ${fmt((performance.now() - t0) / 1000, 1)} s.`;
+      renderAdvice();
+    } catch (err) {
+      $('adv-status').textContent = err.message;
+    }
+    btn.disabled = false;
+  }
+
+  function renderAdvice() {
+    const { goal, profile, advice } = last;
+    const types = [1, 2, 3, 4, 5, 6].filter((t) => profile.asc >= 1 || t < 6);
+    const changes = (a) => {
+      const d = E.STATS.concat('Unspent').map((k) => [k, (a[k] || 0) - (advice.base.alloc[k] || 0)]).filter(([, v]) => v);
+      return d.length ? d.map(([k, v]) => `${k} ${v > 0 ? '+' : '−'}${Math.abs(v)}`).join(', ') : 'same';
+    };
+    const rows = types.map((t) => {
+      const best = (advice.byType[t] || [])[0];
+      const type = el('td', {}, el('span', { class: 'frag-dot', style: `background:var(${FRAG_VARS[t]})` }), E.FRAG_NAMES[t]);
+      if (!best) return el('tr', {}, type, el('td', { class: 'muted', colspan: '5', text: 'Nothing left to buy' }));
+      const none = best.delta <= 1e-9;
+      return el('tr', {}, type,
+        el('td', { class: 'wrap-cell' }, el('div', { text: best.name }), el('div', { class: 'small muted', text: `Level ${best.from} → ${best.to}` })),
+        el('td', { class: 'num', text: fmt(best.amount >= 10 ? Math.ceil(best.amount) : best.amount, best.amount >= 10 ? 0 : 2) }),
+        el('td', { class: 'num', text: none ? 'no gain' : deltaText(goal, best.delta) }),
+        el('td', { class: 'num', text: none ? '–' : sig(best.perFrag * 1000) }),
+        el('td', { class: 'num', text: changes(best.alloc) }));
+    });
+    $('adv-box').replaceChildren(el('div', { class: 'tablewrap' }, el('table', {},
+      el('thead', {}, el('tr', {}, ['Fragment', 'Upgrade', 'Cost', 'Goal change', 'Per 1,000 frags', 'Points change'].map((h) => el('th', { text: h, class: h === 'Upgrade' ? 'left' : '' })))),
+      el('tbody', {}, rows))),
+      el('p', { class: 'small muted', text: 'Per 1,000 frags = goal change for every 1,000 fragments of that type spent. Compare within a row\'s fragment type; different types are different currencies. Only upgrades already in the shop (by highest stage) are considered.' }));
   }
 
   function reachChart(a, b, q) {

@@ -165,6 +165,28 @@ export const UPGRADES = [
 ];
 export const UPGRADE_BY_ID = Object.fromEntries(UPGRADES.map((u) => [u.id, u]));
 
+// Fragment cost of upgrade levels: [fragment type (1 Common .. 6 Divine), base cost at
+// Ascension 0/1/2 (null = not in that Ascension), growth per level]. Level L+1 costs
+// base * growth^L, rounded to 2 decimals. Upgrade 8 has a fixed cost per level.
+// Source: IoM-Arch-Optimizer-Web. The game shows prices rounded up (53 at 33/40 in Asc 1:
+// 153,819.85 is shown as 153,820).
+export const UPGRADE_COSTS = {
+  8: { levels: [[1, [0.1, 0.5, 1]], [2, [0.75, 3.75, 7.5]], [3, [1.5, 7.5, 15]]] },
+  9: [1, [0.5, 2.5, 5]], 10: [1, [0.75, 3.75, 7.5]], 11: [1, [1, 5, 10]], 12: [1, [null, 7.25, 14.5], 2],
+  13: [1, [2, 10, 20]], 14: [2, [2, 10, 20]], 15: [2, [3, 15, 30]], 16: [2, [4.5, 22.5, 45]],
+  17: [2, [null, 37.5, 75], 1.35], 18: [2, [6, 30, 60]], 19: [1, [null, null, 200]], 20: [3, [3.5, 17.5, 35]],
+  21: [3, [5, 25, 50]], 22: [3, [7.5, 37.5, 75]], 23: [3, [25, 125, 250]], 24: [3, [null, 175, 350]],
+  25: [1, [100, 500, 1000]], 26: [2, [50, 250, 500]], 27: [2, [null, null, 1000], 1.35], 28: [4, [7, 35, 70]],
+  29: [4, [9, 45, 90]], 30: [4, [12, 60, 120]], 31: [4, [15, 75, 150]], 32: [4, [null, 225, 450]],
+  33: [2, [150, 750, 1500]], 34: [3, [null, null, 5000]], 35: [3, [125, 625, 1250]], 36: [5, [6, 30, 60]],
+  37: [5, [10, 50, 100]], 38: [5, [15, 75, 150]], 39: [5, [20, 100, 200]], 40: [5, [null, 175, 350]],
+  41: [1, [10000, 50000, 100000]], 42: [2, [9000, 45000, 90000]], 43: [3, [8000, 40000, 80000]],
+  44: [4, [7000, 35000, 70000]], 45: [5, [5000, 25000, 50000]], 46: [4, [null, null, 2500]],
+  47: [6, [null, 10, 20]], 48: [6, [null, 7.5, 15]], 49: [6, [null, 12.5, 25]], 50: [6, [null, 25, 50]],
+  51: [6, [null, 250, 500], 2], 52: [5, [null, null, 8000]], 53: [4, [null, 375, 750]],
+  54: [5, [null, 475, 950]], 55: [6, [null, null, 7500]],
+};
+
 // Infernal (level 4) card global bonuses: base value per block id.
 // Values marked round are applied as rounded integers.
 export const INFERNAL_BONUS = {

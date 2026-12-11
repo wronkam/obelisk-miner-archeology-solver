@@ -299,11 +299,11 @@
   const call = (w, msg) => new Promise((resolve) => { const id = ++reqId; pending.set(id, resolve); w.postMessage({ ...msg, id }); });
   const tick = () => new Promise((r) => setTimeout(r, 0));
 
-  async function evalBatch(allocs, goal) {
+  async function evalBatch(allocs, goal, profile = state.profile) {
     if (!pool.length) {
       const out = [];
       for (let i = 0; i < allocs.length; i++) {
-        out.push(E.evaluateAlloc(state.profile, allocs[i], goal, true).score);
+        out.push(E.evaluateAlloc(profile, allocs[i], goal, true).score);
         if (i % 4 === 3) await tick();
       }
       return out;
@@ -311,7 +311,7 @@
     const size = Math.ceil(allocs.length / pool.length);
     const parts = await Promise.all(pool.map((w, i) => {
       const chunk = allocs.slice(i * size, (i + 1) * size);
-      return chunk.length ? call(w, { type: 'eval', profile: state.profile, goal, allocs: chunk, fast: true }).then((r) => r.scores) : [];
+      return chunk.length ? call(w, { type: 'eval', profile, goal, allocs: chunk, fast: true }).then((r) => r.scores) : [];
     }));
     return parts.flat();
   }
@@ -327,7 +327,7 @@
     try {
       const r = await E.optimize({
         profile, limits: state.limits, start: state.alloc,
-        evalBatch: (a) => evalBatch(a, goal),
+        evalBatch: (a) => evalBatch(a, goal, profile),
         onProgress: ({ phase, evals }) => {
           $('bar').style.width = `${Math.min(95, phase === 'grid' ? 30 : 30 + evals / 25)}%`;
           $('status').textContent = `${phase === 'grid' ? 'Scanning the range of builds' : 'Fine-tuning'}… ${evals} builds checked`;
@@ -337,7 +337,7 @@
       const finals = r.top.map((t) => ({ alloc: t.alloc, ...E.evaluateAlloc(profile, t.alloc, goal, false) }))
         .sort((a, b) => b.score - a.score);
       const cur = { alloc: state.alloc, ...E.evaluateAlloc(profile, state.alloc, goal, false) };
-      last = { goal, profile, finals, cur, evals: r.evals, secs: (performance.now() - t0) / 1000, sim: null };
+      last = { goal, profile, finals, cur, evals: r.evals, secs: (performance.now() - t0) / 1000, sim: null, advice: null };
       $('bar').style.width = '100%';
       $('status').textContent = `Checked ${r.evals} builds in ${fmt(last.secs, 1)} s.`;
       renderResults();
@@ -408,6 +408,12 @@
       el('p', { class: 'small muted', text: `Points as ${stats.map((s) => E.STAT_NAMES[s]).join(' / ')}. Builds this close are a matter of taste.` }),
       el('div', { class: 'tablewrap' }, el('table', {}, el('thead', {}, el('tr', {}, el('th', { text: 'Points' }), el('th', { text: main.label }))), el('tbody', {}, alt)))));
 
+    // Upgrade advisor.
+    out.push(el('div', { class: 'panel' }, el('h3', { text: 'Best next upgrade per fragment type' }),
+      el('p', { class: 'small muted', text: 'For each fragment type: the upgrade whose next level improves your goal the most per fragment spent. Each candidate gets its own best points, compared with your best points without it.' }),
+      el('div', { class: 'row' }, el('button', { type: 'button', class: 'btn', id: 'adv-btn', text: 'Find best upgrades', onclick: runAdvisor })),
+      el('p', { class: 'small muted', id: 'adv-status' }), el('div', { class: 'stack', id: 'adv-box' })));
+
     // Simulation check.
     const simBox = el('div', { class: 'stack', id: 'sim-box' });
     out.push(el('div', { class: 'panel' }, el('h3', { text: 'Double-check with simulated runs' }),
@@ -421,6 +427,63 @@
     out.push(el('p', { class: 'note', text: 'Abilities are assumed on auto-cast, crosshairs are auto-taps only (no manual tapping), and fairies are ignored. Rewards are expected values per run.' }));
     $('results').replaceChildren(...out);
     if (last.sim) renderSim();
+    if (last.advice) renderAdvice();
+  }
+
+  // Goal change as text: floors for floor goals, amounts otherwise.
+  function deltaText(goal, d) {
+    const sign = d > 0 ? '+' : d < 0 ? '−' : '';
+    const a = Math.abs(d);
+    if (goal.type === 'floorChance' || goal.type === 'expFloor') return `${sign}${fmt(a, a < 0.1 ? 3 : 2)} floors`;
+    return `${sign}${a >= 1e4 ? big(a) : fmt(a, a < 10 ? 2 : 0)}`;
+  }
+  const sig = (v) => (v === 0 ? '0' : Math.abs(v) >= 100 ? fmt(v, 0) : Number(v.toPrecision(3)).toString());
+
+  async function runAdvisor() {
+    const btn = $('adv-btn');
+    btn.disabled = true;
+    const { goal, profile, finals } = last;
+    const t0 = performance.now();
+    try {
+      const r = await E.adviseUpgrades({
+        profile, goal, limits: state.limits, baseAlloc: finals[0].alloc,
+        evalFor: (p) => (allocs) => evalBatch(allocs, goal, p),
+        onProgress: ({ phase, done, total, name }) => {
+          $('adv-status').textContent = phase === 'screen' ? `Checking ${total} upgrades…` : `Re-tuning points with ${name} (${done + 1} of ${total})…`;
+        },
+      });
+      last.advice = r;
+      $('adv-status').textContent = `Checked ${r.candidates} upgrades in ${fmt((performance.now() - t0) / 1000, 1)} s.`;
+      renderAdvice();
+    } catch (err) {
+      $('adv-status').textContent = err.message;
+    }
+    btn.disabled = false;
+  }
+
+  function renderAdvice() {
+    const { goal, profile, advice } = last;
+    const types = [1, 2, 3, 4, 5, 6].filter((t) => profile.asc >= 1 || t < 6);
+    const changes = (a) => {
+      const d = E.STATS.concat('Unspent').map((k) => [k, (a[k] || 0) - (advice.base.alloc[k] || 0)]).filter(([, v]) => v);
+      return d.length ? d.map(([k, v]) => `${k} ${v > 0 ? '+' : '−'}${Math.abs(v)}`).join(', ') : 'same';
+    };
+    const rows = types.map((t) => {
+      const best = (advice.byType[t] || [])[0];
+      const type = el('td', {}, el('span', { class: 'frag-dot', style: `background:var(${FRAG_VARS[t]})` }), E.FRAG_NAMES[t]);
+      if (!best) return el('tr', {}, type, el('td', { class: 'muted', colspan: '5', text: 'Nothing left to buy' }));
+      const none = best.delta <= 1e-9;
+      return el('tr', {}, type,
+        el('td', { class: 'wrap-cell' }, el('div', { text: best.name }), el('div', { class: 'small muted', text: `Level ${best.from} → ${best.to}` })),
+        el('td', { class: 'num', text: fmt(best.amount >= 10 ? Math.ceil(best.amount) : best.amount, best.amount >= 10 ? 0 : 2) }),
+        el('td', { class: 'num', text: none ? 'no gain' : deltaText(goal, best.delta) }),
+        el('td', { class: 'num', text: none ? '–' : sig(best.perFrag * 1000) }),
+        el('td', { class: 'num', text: changes(best.alloc) }));
+    });
+    $('adv-box').replaceChildren(el('div', { class: 'tablewrap' }, el('table', {},
+      el('thead', {}, el('tr', {}, ['Fragment', 'Upgrade', 'Cost', 'Goal change', 'Per 1,000 frags', 'Points change'].map((h) => el('th', { text: h, class: h === 'Upgrade' ? 'left' : '' })))),
+      el('tbody', {}, rows))),
+      el('p', { class: 'small muted', text: 'Per 1,000 frags = goal change for every 1,000 fragments of that type spent. Compare within a row\'s fragment type; different types are different currencies. Only upgrades already in the shop (by highest stage) are considered.' }));
   }
 
   function reachChart(a, b, q) {

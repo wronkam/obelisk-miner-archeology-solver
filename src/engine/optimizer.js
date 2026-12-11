@@ -100,7 +100,7 @@ function grid(dims, B, s, limit) {
  * evalBatch(allocs[]) -> Promise<number[]> scores (allows parallel workers).
  * onProgress({ phase, done, best }) is called as the search advances.
  */
-export async function optimize({ profile, limits, start, evalBatch, onProgress = () => {}, topK = 3 }) {
+export async function optimize({ profile, limits, start, evalBatch, onProgress = () => {}, topK = 3, climbOnly = false }) {
   const { dims, budget: B } = searchSpace(profile, limits);
   const minSum = dims.reduce((s, d) => s + d.lo, 0);
   if (minSum > B) throw new Error(`Minimum limits need ${minSum} points but only ${B} are available.`);
@@ -120,8 +120,9 @@ export async function optimize({ profile, limits, start, evalBatch, onProgress =
   const best = () => [...cache.entries()].sort((a, b) => b[1] - a[1])[0];
 
   // Phase 1: coarse grid with a step that keeps it to a few hundred points.
+  // climbOnly skips it and only refines `start` (for small changes to a known optimum).
   let step = 1, pts;
-  while (!(pts = grid(dims, B, step, 400))) step++;
+  if (climbOnly) { step = 4; pts = []; } else while (!(pts = grid(dims, B, step, 400))) step++;
   const seeds = [];
   if (start) {
     const v = dims.map((d) => Math.min(d.hi, Math.max(d.lo, start[d.stat] || 0)));

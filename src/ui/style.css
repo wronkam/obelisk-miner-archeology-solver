@@ -160,3 +160,6 @@ svg text { fill: var(--muted); font-family: var(--font-data); font-size: 10px; }
 .sim-row { align-items: end; }
 .sim-row .check { min-height: 38px; }
 .sim-row label { width: 170px; }
+
+td.wrap-cell { white-space: normal; min-width: 160px; text-align: left; }
+th.left { text-align: left; }
